@@ -1,82 +1,69 @@
-// Import the Express module
 const express = require('express');
 const cors = require('cors');
 const shortid = require('shortid');
-const { PrismaClient } = require('@prisma/client')
-const prismaDB = new PrismaClient()
+const { PrismaClient } = require('@prisma/client');
 const bodyParser = require('body-parser');
+const validator = require('validator');
 
+const prismaDB = new PrismaClient();
+const PORT = process.env.PORT || 8080;
+const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/+$/, '');
 
-
-
-
-async function getUrl(id){
-  return await prismaDB.url.findFirst({ 
-    where: { 
-      shortid: "example.dev/s/" + id 
-      }
-    })
+async function getUrl(id) {
+  return prismaDB.url.findFirst({
+    where: {
+      shortid: `${BASE_URL}/s/${id}`,
+    },
+  });
 }
 
-
-
-async function createUrl(shortUrl,originalUrl) {
-  //console.log("shortUrl: ", shortUrl)
-  //console.log("originalUrl: ", originalUrl)
-  const newUrl = await prismaDB.url.create({
+async function createUrl(shortUrl, originalUrl) {
+  return prismaDB.url.create({
     data: {
       shortid: shortUrl,
       orgUrl: originalUrl,
     },
-  })
-
-  return newUrl;
+  });
 }
 
-// Create an instance of the Express app
 const app = express();
 
-// Enable all CORS requests
 app.use(cors());
-// bodyparser
 app.use(bodyParser.urlencoded({ extended: false }));
 app.use(bodyParser.json());
 
-
-// shorten url code
-
 app.get('/s/:id', async (req, res) => {
-  const id = req.params.id;
-  // Retrieve the originalUrl associated with the given id from the database or file
-  return getUrl(id)
-  .then(entry => {
-
-    res.redirect(entry.orgUrl);
-  })
-  .catch(err => {
-    res.redirect("/");
-  })
-  
+  const { id } = req.params;
+  try {
+    const entry = await getUrl(id);
+    if (!entry) {
+      return res.status(404).json({ error: 'Short URL not found' });
+    }
+    return res.redirect(entry.orgUrl);
+  } catch (err) {
+    console.error('Redirect error:', err);
+    return res.redirect('/');
+  }
 });
 
-app.post('/shorten', (req, res) => {
-  let originalURL = req.body.url;
-  let genId = shortid.generate();
-  let shortUrl = "baseem.dev" + "/" + genId;
-  createUrl(shortUrl, originalURL)
-  .then(result => {
-    res.json(shortUrl)
-  })
-  .catch(err => {
-    res.json("fail")
-  })
+app.post('/shorten', async (req, res) => {
+  const originalURL = req.body.url;
+  if (!originalURL || !validator.isURL(originalURL, { require_protocol: true })) {
+    return res.status(400).json({ error: 'Please provide a valid URL including http:// or https://' });
+  }
+
+  const genId = shortid.generate();
+  const shortUrl = `${BASE_URL}/s/${genId}`;
+
+  try {
+    await createUrl(shortUrl, originalURL);
+    return res.json(shortUrl);
+  } catch (err) {
+    console.error('Shorten error:', err);
+    return res.status(500).json({ error: 'Failed to shorten URL' });
+  }
 });
 
-
-
-
-
-// Start the server on port 3000
-app.listen(8080, () => {
-  console.log('Server started on port 8080');
+app.listen(PORT, () => {
+  console.log(`Server started on port ${PORT}`);
 });
